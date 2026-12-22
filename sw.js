@@ -1,1 +1,42 @@
-const CACHE='umrah-v2-native-14';self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png','./family-portrait.png'])).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('umrah-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{if(e.request.method==='GET'&&new URL(e.request.url).origin===self.location.origin)e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)))});
+const scope = self.registration.scope;
+const cacheName = scope + 'journal-personal-v1';
+const files = ['index.html','manifest.json','icon-192.png','icon-512.png','family-portrait.png']
+  .map(path => new URL(path, scope).href);
+const home = files[0];
+
+self.addEventListener('install', event => event.waitUntil((async () => {
+  const cache = await caches.open(cacheName);
+  await cache.addAll(files.map(url => new Request(url, {cache:'reload'})));
+  await self.skipWaiting();
+})()));
+
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  await self.clients.claim();
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(key => (key.startsWith(scope+'journal-personal-') || key==='umrah-v2-native-14') && key !== cacheName)
+    .map(key => caches.delete(key)));
+})()));
+
+async function currentFile(key) {
+  const cache = await caches.open(cacheName);
+  try {
+    const response = await fetch(key, {cache:'no-store', signal:AbortSignal.timeout?.(6500)});
+    if (response.ok && !response.redirected) {
+      await cache.put(key, response.clone()).catch(()=>{});
+      return response;
+    }
+    return (await cache.match(key)) || response;
+  } catch (error) {
+    const saved = await cache.match(key);
+    if (saved) return saved;
+    throw error;
+  }
+}
+
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  url.search = '';
+  const key = url.href === scope ? home : url.href;
+  if (files.includes(key)) event.respondWith(currentFile(key));
+});
